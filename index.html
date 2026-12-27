@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173b59">
+  <title>Product Catalogue | Indus Electronics India (P) Ltd.</title>
+  <link rel="icon" href="assets/induselect-logo.png">
+  <style>html,body,#catalogue-host{width:100%;height:100%;margin:0}body{overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
+</head>
+<body>
+  <div id="catalogue-host"></div>
+  <script>
+    const host = document.getElementById('catalogue-host');
+    let mode = '';
+    function loadCatalogue() {
+      const nextMode = window.innerWidth < 1100 ? 'mobile' : 'desktop';
+      if (nextMode === mode) return;
+      mode = nextMode;
+      const frame = document.createElement('iframe');
+      frame.title = 'Indus Electronics product catalogue';
+      frame.src = (mode === 'mobile' ? 'For Mobile, Tab/index.html' : 'For_Desc/index.html') + window.location.search + window.location.hash;
+      host.replaceChildren(frame);
+    }
+    loadCatalogue();
+    window.addEventListener('resize', loadCatalogue);
+  </script>
+</body>
+</html>
