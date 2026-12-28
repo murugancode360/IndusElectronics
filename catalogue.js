@@ -1751,14 +1751,15 @@
       });
     };
 
+    const RENDER_CHAT_URL = 'https://induselectronics.onrender.com/indus/chat';
     const resolveChatEndpoints = () => {
       const host = String(window.location.hostname || '').toLowerCase();
       const port = String(window.location.port || '');
       const isLocal = host === 'localhost' || host === '127.0.0.1';
-      if (!isLocal) return ['/api/chat'];
+      if (!isLocal) return ['/api/chat', RENDER_CHAT_URL];
       return port === '8000'
-        ? ['/indus/chat']
-        : ['http://127.0.0.1:8000/indus/chat', '/api/chat'];
+        ? ['/indus/chat', RENDER_CHAT_URL]
+        : ['http://127.0.0.1:8000/indus/chat', '/api/chat', RENDER_CHAT_URL];
     };
 
     const sendAgentMessage = async rawPrompt => {

@@ -406,7 +406,7 @@ export async function POST(request) {
     }
 
     const lastUserMsg = [...conversation].reverse().find(m => m.role === 'user')?.content || '';
-    const backendBase = (process.env.BACKEND_URL || process.env.RENDER_BACKEND_URL || '').trim().replace(/\/+$/, '');
+    const backendBase = (process.env.BACKEND_URL || process.env.RENDER_BACKEND_URL || 'https://induselectronics.onrender.com').trim().replace(/\/+$/, '');
 
     if (backendBase) {
       try {
