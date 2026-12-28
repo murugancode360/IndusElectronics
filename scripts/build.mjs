@@ -40,7 +40,91 @@ function scrubCatalogueData(rawJs) {
     categories: (p.categories || []).map(c => ({ name: c.name })),
     localImages: (p.localImages || []).map(im => ({ file: im.file, alt: im.alt || '' }))
   }));
-  return JSON.stringify({ products: minimalProducts });
+  return { rawJson: JSON.stringify({ products: minimalProducts }), minimalProducts };
+}
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&rsquo;/gi, '’')
+    .replace(/&lsquo;/gi, '‘')
+    .replace(/&rdquo;/gi, '”')
+    .replace(/&ldquo;/gi, '“')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+}
+
+function htmlToCompactText(html) {
+  let s = String(html || '').replace(/<!--[\s\S]*?-->/g, ' ');
+  s = s.replace(/<tr[^>]*>([\s\S]*?)<\/tr>/gi, (_, rowHtml) => {
+    const cells = [...rowHtml.matchAll(/<(?:th|td)[^>]*>([\s\S]*?)<\/(?:th|td)>/gi)]
+      .map(m => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    return cells.length ? `\n- ${cells.join(': ')}` : '';
+  });
+  s = s
+    .replace(/<li[^>]*>/gi, '\n- ')
+    .replace(/<\/(p|div|h[1-6]|tr|table|ul|ol)>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeHtmlEntities(s)
+    .split('\n')
+    .map(ln => ln.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function inferModelCode(p) {
+  const cleanName = htmlToCompactText(p.name);
+  const paren = cleanName.match(/\(([^)]+)\)/);
+  if (paren) return paren[1].trim();
+  const m = cleanName.match(/\b([A-Za-z0-9]+-[A-Za-z0-9]+)\b/);
+  if (m) return m[1];
+  const ver = htmlToCompactText(p.description).match(/(?:Model|Version)\s*:\s*([^\n]+)/i);
+  return ver ? ver[1].trim() : (p.sku || '');
+}
+
+function writeServerCatalogModule(products) {
+  const apiDir = path.join(ROOT, 'api');
+  fs.mkdirSync(apiDir, { recursive: true });
+  const payload = {
+    company: {
+      name: 'Indus Electronics India (P) Ltd.',
+      since: '1982',
+      address: 'Plot No: 3, Electronics Industrial Estate, Civil Aerodrome Post, Coimbatore – 641 014, Tamilnadu, India',
+      emails: ['info@induselect.com', 'sales@induselect.com'],
+      phones: ['+91-422-2628351, 2626020', '+91-9488 594053'],
+      website: 'https://induselect.com',
+      about: 'Pioneers since 1982 in Production Monitoring, Energy Monitoring & Industrial Automation systems for Spinning Mills, Engineering, and Foundries with in-house Design, R&D, and PCB Assembly.',
+      quality: 'ISO Certified company committed to total customer satisfaction via world-class quality products & timely delivery.'
+    },
+    products: products.map(p => ({
+      id: p.id,
+      name: htmlToCompactText(p.name).replace(/\s+/g, ' ').trim(),
+      slug: p.slug,
+      sku: p.sku || '',
+      model: inferModelCode(p),
+      category: p.categories?.[0]?.name || 'Industrial Instrument',
+      short: htmlToCompactText(p.short_description),
+      details: htmlToCompactText(p.description)
+    }))
+  };
+  fs.writeFileSync(
+    path.join(apiDir, '_catalog.js'),
+    `export default ${JSON.stringify(payload, null, 2)};\n`,
+    'utf8'
+  );
+
+  const backendDataDir = path.join(ROOT, 'backend', 'app', 'data');
+  fs.mkdirSync(backendDataDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(backendDataDir, 'catalog.json'),
+    JSON.stringify(payload, null, 2) + '\n',
+    'utf8'
+  );
 }
 
 function shortHash(content) {
@@ -72,7 +156,8 @@ const turnRaw = fs.readFileSync(path.join(ROOT, 'vendor', 'turn.min.js'), 'utf8'
   .replace(/if\s*\(\s*typeof\s+window\s*!==\s*['"]undefined['"]\s*\)\s*\{\s*window\._turnJsVersion\s*=\s*4\s*;\s*\}/g, '')
   .replace(/\}\)\s*\(\s*jQuery\s*\)\s*;?\s*$/, '})(q);');
 
-const scrubbedJson = scrubCatalogueData(fs.readFileSync(path.join(ROOT, 'catalogue-data.js'), 'utf8'));
+const { rawJson: scrubbedJson, minimalProducts } = scrubCatalogueData(fs.readFileSync(path.join(ROOT, 'catalogue-data.js'), 'utf8'));
+writeServerCatalogModule(minimalProducts);
 
 const appRaw = fs.readFileSync(path.join(ROOT, 'catalogue.js'), 'utf8')
   .replace(/const\s+\$\s*=\s*window\.jQuery\s*;/, 'const $ = _jq;')

@@ -35,6 +35,8 @@
   const SVG_SHARE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>';
   const SVG_PRINT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>';
   const SVG_CLOSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+  const SVG_AGENT_AI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L18.5 9.5l-4.6 1.8L12 16l-1.9-4.7L5.5 9.5l4.6-1.8L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>';
+  const SVG_ARROW_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
 
   let allProducts = [];
   let activeProducts = [];
@@ -45,6 +47,11 @@
   let currentMode = 'shelf'; // 'shelf' | 'book'
   let activeTarget = 'all';  // 'all' | product object
   let shelfFilter = 'cat:Production Monitoring systems';
+  let shelfPrevFilter = 'cat:Production Monitoring systems';
+  const createThreadId = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `thr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  let agentMessages = [];
+  let agentPending = false;
+  let agentThreadId = createThreadId();
   let shelfQuery = '';
   let resizeTimer = null;
   let lastPeelObj = null;
@@ -1485,10 +1492,110 @@
         shelfCategories.push({ raw, label: formatShelfTabLabel(raw) });
       }
     });
-    const validFilters = new Set([...shelfCategories.map(c => `cat:${c.raw}`), 'master']);
+    const validFilters = new Set([...shelfCategories.map(c => `cat:${c.raw}`), 'master', 'agent']);
     if (!validFilters.has(shelfFilter)) {
       shelfFilter = shelfCategories[0] ? `cat:${shelfCategories[0].raw}` : 'master';
     }
+    if (shelfFilter !== 'agent') shelfPrevFilter = shelfFilter;
+
+    const AGENT_SAMPLE_QUERIES = [
+      {
+        title: 'Compare Power Meters',
+        desc: 'PEM-02 vs PEM-01B features & displays',
+        prompt: 'Compare Multi Function Power Meter PEM-02 and PEM-01B'
+      },
+      {
+        title: 'RS485 Modbus Support',
+        desc: 'Instruments with PLC / PC connectivity',
+        prompt: 'Which Indus products support RS485 Modbus communication?'
+      },
+      {
+        title: 'Spinning Mill Solutions',
+        desc: 'Spinpro-E9N & Millsoft integration',
+        prompt: 'How do Spinpro-E9N Speed Controller and Millsoft work together?'
+      },
+      {
+        title: 'Counters & Demand Control',
+        desc: 'Texpro-6A, IVJ-2, A100-V1A & MDC-H6A',
+        prompt: 'Tell me about your production counters and MDC-H6A demand controller'
+      }
+    ];
+
+    const formatInlineMd = text => esc(text)
+      .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
+      .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    const formatAgentMarkdown = raw => {
+      const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+      const blocks = [];
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i].trim();
+        if (!line) { i += 1; continue; }
+
+        // Markdown table
+        if (line.startsWith('|') && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1].trim())) {
+          const splitRow = r => r.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+          const headers = splitRow(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim().startsWith('|')) {
+            rows.push(splitRow(lines[i].trim()));
+            i += 1;
+          }
+          blocks.push(`<div class="agent-table-wrap"><table class="agent-table"><thead><tr>${headers.map(h => `<th>${formatInlineMd(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(rw => `<tr>${rw.map(c => `<td>${formatInlineMd(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+          continue;
+        }
+
+        // Unordered list
+        if (/^[-*•]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+            items.push(`<li>${formatInlineMd(lines[i].trim().replace(/^[-*•]\s+/, ''))}</li>`);
+            i += 1;
+          }
+          blocks.push(`<ul class="agent-md-list">${items.join('')}</ul>`);
+          continue;
+        }
+
+        // Ordered list
+        if (/^\d+\.\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+            items.push(`<li>${formatInlineMd(lines[i].trim().replace(/^\d+\.\s+/, ''))}</li>`);
+            i += 1;
+          }
+          blocks.push(`<ol class="agent-md-list">${items.join('')}</ol>`);
+          continue;
+        }
+
+        // Horizontal rule
+        if (/^[-*_]{3,}$/.test(line)) {
+          blocks.push('<hr class="agent-md-hr">');
+          i += 1;
+          continue;
+        }
+
+        // Headings
+        const hMatch = line.match(/^#{1,4}\s+(.+)/);
+        if (hMatch) {
+          blocks.push(`<p class="agent-md-h">${formatInlineMd(hMatch[1])}</p>`);
+          i += 1;
+          continue;
+        }
+
+        const para = [];
+        while (i < lines.length) {
+          const cur = lines[i].trim();
+          if (!cur || /^[-*•]\s+/.test(cur) || /^\d+\.\s+/.test(cur) || cur.startsWith('|') || /^#{1,4}\s+/.test(cur) || /^[-*_]{3,}$/.test(cur)) break;
+          para.push(formatInlineMd(cur));
+          i += 1;
+        }
+        if (para.length) blocks.push(`<p>${para.join('<br>')}</p>`);
+      }
+      return blocks.join('');
+    };
 
     const SVG_ACC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/></svg>';
     const SVG_REL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>';
@@ -1524,6 +1631,12 @@
               }).join('')}
               <button type="button" role="tab" aria-selected="${shelfFilter === 'master'}" class="shelf-tab ${shelfFilter === 'master' ? 'is-active' : ''}" data-filter="master">Full Book</button>
             </div>
+          </div>
+          <div class="shelf-header-right">
+            <button type="button" class="shelf-agent-btn ${shelfFilter === 'agent' ? 'is-active' : ''}" id="shelf-agent-btn" aria-pressed="${shelfFilter === 'agent'}">
+              <span class="sa-icon" aria-hidden="true">${SVG_AGENT_AI}</span>
+              <span>Agent Assist</span>
+            </button>
           </div>
         </header>
         <div class="shelf-grid" id="shelf-grid"></div>
@@ -1583,7 +1696,212 @@
       }
     };
 
+    const renderAgentMessages = () => {
+      const scrollWrap = document.getElementById('agent-scroll');
+      const scrollBody = document.getElementById('agent-scroll-body');
+      const newChatBtn = document.getElementById('agent-new-chat');
+      const sendBtn = document.getElementById('agent-send');
+      const inputEl = document.getElementById('agent-input');
+      if (!scrollWrap || !scrollBody) return;
+
+      if (newChatBtn) newChatBtn.hidden = agentMessages.length === 0;
+      if (sendBtn) sendBtn.disabled = agentPending || !(inputEl?.value || '').trim();
+
+      if (agentMessages.length === 0) {
+        scrollBody.innerHTML = `<div class="agent-welcome">
+          <div class="agent-welcome-badge"><span class="sa-icon">${SVG_AGENT_AI}</span><span>Indus AI Product Specialist</span></div>
+          <h2>Hello! How can I help you today?</h2>
+          <p>Welcome to Indus Electronics India (P) Ltd. Ask me anything about our 16 Energy Monitoring and Production Monitoring instruments—features, specifications, protocols, or product comparisons.</p>
+          <div class="agent-samples" aria-label="Sample questions">
+            ${AGENT_SAMPLE_QUERIES.map(q => `<button type="button" class="agent-sample-card" data-agent-prompt="${esc(q.prompt)}">
+              <strong>${esc(q.title)}</strong>
+              <small>${esc(q.desc)}</small>
+            </button>`).join('')}
+          </div>
+        </div>`;
+      } else {
+        const msgsHtml = agentMessages.map(msg => {
+          if (msg.role === 'user') {
+            return `<div class="agent-msg is-user"><div class="agent-bubble-user">${esc(msg.content)}</div></div>`;
+          }
+          const matchedHtml = Array.isArray(msg.matchedProducts) && msg.matchedProducts.length
+            ? `<div class="agent-prod-pills">${msg.matchedProducts.map(mp => `<button type="button" class="agent-prod-pill" data-agent-open-slug="${esc(mp.slug)}"><span>${esc(mp.name)}</span><b>Open Book ↗</b></button>`).join('')}</div>`
+            : '';
+          return `<div class="agent-msg is-bot">
+            <div class="agent-avatar" aria-hidden="true">${SVG_AGENT_AI}</div>
+            <div class="agent-bubble-bot">
+              <div class="agent-md">${formatAgentMarkdown(msg.content)}</div>
+              ${matchedHtml}
+            </div>
+          </div>`;
+        }).join('');
+
+        const typingHtml = agentPending
+          ? `<div class="agent-msg is-bot">
+              <div class="agent-avatar" aria-hidden="true">${SVG_AGENT_AI}</div>
+              <div class="agent-typing" aria-label="Assistant is typing"><span></span><span></span><span></span></div>
+            </div>`
+          : '';
+
+        scrollBody.innerHTML = `<div class="agent-thread">${msgsHtml}${typingHtml}</div>`;
+      }
+
+      requestAnimationFrame(() => {
+        scrollWrap.scrollTop = scrollWrap.scrollHeight;
+      });
+    };
+
+    const resolveChatEndpoints = () => {
+      const host = String(window.location.hostname || '').toLowerCase();
+      const port = String(window.location.port || '');
+      const isLocal = host === 'localhost' || host === '127.0.0.1';
+      if (!isLocal) return ['/api/chat'];
+      return port === '8000'
+        ? ['/indus/chat']
+        : ['http://127.0.0.1:8000/indus/chat', '/api/chat'];
+    };
+
+    const sendAgentMessage = async rawPrompt => {
+      const text = String(rawPrompt || '').trim();
+      if (!text || agentPending) return;
+      const inputEl = document.getElementById('agent-input');
+      if (inputEl && rawPrompt === inputEl.value) inputEl.value = '';
+
+      agentMessages.push({ role: 'user', content: text });
+      agentPending = true;
+      renderAgentMessages();
+
+      const payload = JSON.stringify({
+        message: text,
+        thread_id: agentThreadId,
+        session_id: 'web_catalogue',
+        messages: agentMessages.map(m => ({ role: m.role, content: m.content }))
+      });
+
+      try {
+        const endpoints = resolveChatEndpoints();
+        let data = null;
+        let lastErr = null;
+
+        for (const url of endpoints) {
+          try {
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: payload
+            });
+            const parsed = await resp.json().catch(() => ({}));
+            if (resp.ok && parsed.reply) {
+              data = parsed;
+              break;
+            }
+            lastErr = new Error(parsed.detail || parsed.error || `HTTP ${resp.status}`);
+          } catch (netErr) {
+            lastErr = netErr;
+          }
+        }
+
+        if (!data || !data.reply) {
+          throw lastErr || new Error('Chat backend unavailable');
+        }
+        if (data.thread_id) agentThreadId = data.thread_id;
+
+        agentMessages.push({
+          role: 'assistant',
+          content: data.reply,
+          matchedProducts: Array.isArray(data.matchedProducts) ? data.matchedProducts : []
+        });
+      } catch (err) {
+        const isLocal = ['localhost', '127.0.0.1'].includes(String(window.location.hostname || '').toLowerCase());
+        agentMessages.push({
+          role: 'assistant',
+          content: isLocal
+            ? 'Could not reach the Indus AI Backend service. Please start the Python FastAPI server (`python backend/main.py` on port `8000`) or use `npm run dev`, then try again.'
+            : 'The Indus AI Assistant is temporarily unavailable. Please try again in a moment, or reach Indus Sales at `sales@induselect.com` / `+91-422-2628351`.',
+          matchedProducts: []
+        });
+      } finally {
+        agentPending = false;
+        renderAgentMessages();
+        document.getElementById('agent-input')?.focus();
+      }
+    };
+
+    const renderAgentPanel = () => {
+      grid.className = 'shelf-grid is-agent';
+      grid.innerHTML = `<div class="agent-panel">
+        <div class="agent-bar">
+          <div class="agent-bar-left">
+            <span class="agent-status-dot" aria-hidden="true"></span>
+            <strong>Indus Agent Assist</strong>
+            <span class="agent-bar-meta">${allProducts.length} Products Grounded</span>
+          </div>
+          <div class="agent-bar-actions">
+            <button type="button" class="agent-new-btn" id="agent-new-chat" hidden>New Chat</button>
+            <button type="button" class="agent-close-btn" id="agent-close-btn" title="Back to Catalogues" aria-label="Back to Catalogues">Browse Catalogues</button>
+          </div>
+        </div>
+        <div class="agent-scroll" id="agent-scroll">
+          <div class="agent-scroll-body" id="agent-scroll-body"></div>
+        </div>
+        <div class="agent-composer">
+          <form class="agent-form" id="agent-form">
+            <input type="text" class="agent-input" id="agent-input" placeholder="Ask about any product, model, RS485 Modbus, voltage range, or application…" autocomplete="off" ${agentPending ? 'disabled' : ''}>
+            <button type="submit" class="agent-send" id="agent-send" aria-label="Send message" disabled>${SVG_ARROW_UP}</button>
+          </form>
+        </div>
+      </div>`;
+
+      if (pagerEl) {
+        pagerEl.innerHTML = `<span class="sp-label">${allProducts.length} Products Indexed · Instant Q&amp;A</span>`;
+      }
+
+      renderAgentMessages();
+
+      const inputEl = document.getElementById('agent-input');
+      const sendBtn = document.getElementById('agent-send');
+      inputEl?.addEventListener('input', () => {
+        if (sendBtn) sendBtn.disabled = agentPending || !inputEl.value.trim();
+      });
+      document.getElementById('agent-form')?.addEventListener('submit', e => {
+        e.preventDefault();
+        sendAgentMessage(inputEl?.value || '');
+      });
+      document.getElementById('agent-new-chat')?.addEventListener('click', () => {
+        if (agentPending) return;
+        agentMessages = [];
+        agentThreadId = createThreadId();
+        renderAgentMessages();
+        document.getElementById('agent-input')?.focus();
+      });
+      document.getElementById('agent-close-btn')?.addEventListener('click', () => {
+        shelfFilter = shelfPrevFilter && shelfPrevFilter !== 'agent' ? shelfPrevFilter : (shelfCategories[0] ? `cat:${shelfCategories[0].raw}` : 'master');
+        syncFilterUi();
+        renderCards();
+      });
+      document.getElementById('agent-scroll')?.addEventListener('click', e => {
+        const sampleBtn = e.target.closest('[data-agent-prompt]');
+        if (sampleBtn) {
+          sendAgentMessage(sampleBtn.dataset.agentPrompt);
+          return;
+        }
+        const openBtn = e.target.closest('[data-agent-open-slug]');
+        if (openBtn) {
+          const matched = allProducts.find(p => p.slug === openBtn.dataset.agentOpenSlug);
+          if (matched) {
+            window.removeEventListener('resize', onShelfResize);
+            openCatalogue(matched, { pushHistory: true });
+          }
+        }
+      });
+      requestAnimationFrame(() => inputEl?.focus());
+    };
+
     const renderCards = () => {
+      if (shelfFilter === 'agent') {
+        renderAgentPanel();
+        return;
+      }
       if (shelfFilter === 'master') {
         renderFullBookCombo();
         return;
@@ -1632,6 +1950,12 @@
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-selected', String(active));
       });
+      const agentBtn = document.getElementById('shelf-agent-btn');
+      if (agentBtn) {
+        const isAg = shelfFilter === 'agent';
+        agentBtn.classList.toggle('is-active', isAg);
+        agentBtn.setAttribute('aria-pressed', String(isAg));
+      }
     };
 
     renderCards();
@@ -1640,7 +1964,19 @@
       const tab = e.target.closest('.shelf-tab');
       if (!tab || !tab.dataset.filter || tab.dataset.filter === shelfFilter) return;
       shelfFilter = tab.dataset.filter;
+      shelfPrevFilter = shelfFilter;
       shelfPage = 0;
+      syncFilterUi();
+      renderCards();
+    });
+
+    document.getElementById('shelf-agent-btn')?.addEventListener('click', () => {
+      if (shelfFilter === 'agent') {
+        shelfFilter = shelfPrevFilter && shelfPrevFilter !== 'agent' ? shelfPrevFilter : (shelfCategories[0] ? `cat:${shelfCategories[0].raw}` : 'master');
+      } else {
+        shelfPrevFilter = shelfFilter;
+        shelfFilter = 'agent';
+      }
       syncFilterUi();
       renderCards();
     });
@@ -1660,7 +1996,7 @@
     });
 
     const onShelfResize = () => {
-      if (currentMode === 'shelf') renderCards();
+      if (currentMode === 'shelf' && shelfFilter !== 'agent') renderCards();
     };
     window.addEventListener('resize', onShelfResize, { once: false });
 
